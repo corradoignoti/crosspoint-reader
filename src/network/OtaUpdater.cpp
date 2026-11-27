@@ -43,6 +43,11 @@ int forkRevision(const char* version) {
   const char* p = strstr(version, marker);
   return p ? atoi(p + strlen(marker)) : 0;
 }
+
+// Upstream RC builds contain "-rc"; fork RC tags put "rc" right after x.y.z (2.0.0rc-ws397).
+bool isRcVersion(const char* version, int patchEnd) {
+  return strstr(version, "-rc") != nullptr || strncmp(version + patchEnd, "rc", 2) == 0;
+}
 }  // namespace
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
@@ -128,7 +133,8 @@ bool OtaUpdater::isUpdateNewer() const {
 
   // semantic version check (only match on 3 segments)
   int currentPatchEnd = 0;
-  sscanf(latestVersion.c_str(), "%d.%d.%d", &latestMajor, &latestMinor, &latestPatch);
+  int latestPatchEnd = 0;
+  sscanf(latestVersion.c_str(), "%d.%d.%d%n", &latestMajor, &latestMinor, &latestPatch, &latestPatchEnd);
   sscanf(currentVersion, "%d.%d.%d%n", &currentMajor, &currentMinor, &currentPatch, &currentPatchEnd);
 
   /*
@@ -150,19 +156,18 @@ bool OtaUpdater::isUpdateNewer() const {
    */
   if (latestPatch != currentPatch) return latestPatch > currentPatch;
 
-  // Same upstream base: a higher fork revision (1.6.5-ws397.1 > 1.6.5-ws397) is newer.
+  // Same x.y.z: a final release supersedes any RC, whatever its fork revision (2.0.0-ws397 > 2.0.0rc-ws397.1).
+  const bool currentIsRc = isRcVersion(currentVersion, currentPatchEnd);
+  const bool latestIsRc = isRcVersion(latestVersion.c_str(), latestPatchEnd);
+  if (currentIsRc != latestIsRc) return currentIsRc;
+
+  // Same kind: a higher fork revision (1.6.5-ws397.1 > 1.6.5-ws397) is newer.
   const int latestRevision = forkRevision(latestVersion.c_str());
   const int currentRevision = forkRevision(currentVersion);
   if (latestRevision != currentRevision) return latestRevision > currentRevision;
 
-  // If we reach here, it means all segments are equal.
-  // One final check, if we're on an RC build (contains "-rc"), we should consider the latest version as newer even if
-  // the segments are equal, since RC builds are pre-release versions. Fork RC builds use the tag form "2.0.0rc-ws397".
-  if (strstr(currentVersion, "-rc") != nullptr || strncmp(currentVersion + currentPatchEnd, "rc", 2) == 0) {
-    return true;
-  }
-
-  return false;
+  // Both RC with equal x.y.z and revision but a different tag: take the published one.
+  return currentIsRc;
 }
 
 const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
